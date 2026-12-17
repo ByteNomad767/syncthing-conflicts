@@ -1,0 +1,10 @@
+# Syncthing's own files, in case this folder is synced
+.stfolder/
+.stversions/
+*.sync-conflict-*
+.syncthing.*.tmp
+~syncthing~*.tmp
+
+# Windows
+Thumbs.db
+desktop.ini
