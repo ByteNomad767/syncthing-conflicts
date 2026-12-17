@@ -23,7 +23,7 @@
   Syncthing itself is not restarted or reconfigured. After a change the script
   only asks Syncthing to rescan that one file so the change syncs right away.
 
-  Double-click "Syncthing Conflicts.bat" for the window, or syncthing-conflicts-console.bat for this text menu.
+  Double-click "Syncthing Conflicts.exe" for the window, or scripts\syncthing-conflicts-console.bat for this text menu.
 
   Usage:
     .\syncthing-conflicts.ps1                 interactive menu

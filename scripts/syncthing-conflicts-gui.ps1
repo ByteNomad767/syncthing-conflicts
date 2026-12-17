@@ -13,7 +13,7 @@
   first if a file is too big for it), and every action is logged in
   %LOCALAPPDATA%\SyncthingConflicts\actions.log.
 
-  Start it with "Syncthing Conflicts.bat".
+  Start it with "Syncthing Conflicts.exe" (or run this script directly).
     -ScanPath D:\x    look in D:\x instead of the Syncthing folders (testing)
     -BackupRoot D:\y  move unwanted copies to a dated folder there, not the Recycle Bin
     -ConfigPath X:\path\config.xml   Syncthing config in a non-default place
@@ -36,7 +36,7 @@ function Show-Message([string]$text, [string]$icon = "Error") {
 
 $cfgToCheck = if ($ConfigPath) { $ConfigPath } else { Join-Path $env:LOCALAPPDATA "Syncthing\config.xml" }
 if (-not $ScanPath -and -not (Test-Path -LiteralPath $cfgToCheck)) {
-    Show-Message "Couldn't find the Syncthing config at:`n$cfgToCheck`n`nIf Syncthing keeps its config somewhere else, start this with`n  -ConfigPath ""X:\path\to\config.xml""`n(you can add it to the end of the line in ""Syncthing Conflicts.bat"")."
+    Show-Message "Couldn't find the Syncthing config at:`n$cfgToCheck`n`nIf Syncthing keeps its config somewhere else, start this with`n  -ConfigPath ""X:\path\to\config.xml""`n(for example from a shortcut to ""Syncthing Conflicts.exe"" with -ConfigPath ""..."" added after it)."
     exit 1
 }
 

@@ -38,25 +38,35 @@ These files pile up quietly. This tool finds them in every folder Syncthing shar
 
 ## Install and run
 
-1. Download this repository (**Code → Download ZIP**) and unzip it anywhere.
-2. Double-click **`Syncthing Conflicts.bat`**.
+1. Go to [**Releases**](../../releases/latest) and download **`SyncthingConflicts-vX.Y.Z.zip`**.
+2. Unzip it anywhere (for example `C:\Tools\SyncthingConflicts`).
+3. Double-click **`Syncthing Conflicts.exe`**.
 
-If Windows says the scripts are blocked because they came from the internet, right-click each `.ps1` file → **Properties** → tick **Unblock**, or run this in the folder:
+The first time, Windows may show **"Windows protected your PC"**. That's SmartScreen, which warns about any new program that isn't code-signed. Click **More info → Run anyway**. The EXE is only a small launcher: it starts `scripts\syncthing-conflicts-gui.ps1` with Windows' own PowerShell, and its source is in [`launcher/Launcher.cs`](launcher/Launcher.cs). Keep it next to the `scripts` folder.
 
-```powershell
-Get-ChildItem *.ps1 | Unblock-File
+### What's in the folder
+
+```
+Syncthing Conflicts.exe       the program (a launcher for the scripts)
+scripts\                      the actual tool, plain PowerShell you can read
+  syncthing-conflicts-gui.ps1     the window
+  syncthing-conflicts.ps1         scanning/resolving, plus a text menu
+  syncthing-conflicts-console.bat starts the text menu
+launcher\                     source for the EXE and its icon (build.ps1 rebuilds it)
 ```
 
 ### Text version
 
-`syncthing-conflicts-console.bat` gives the same features as a menu in a console window. From PowerShell:
+`scripts\syncthing-conflicts-console.bat` gives the same features as a menu in a console window. From PowerShell:
 
 ```powershell
-.\syncthing-conflicts.ps1 -List                                  # just list conflicts
-.\syncthing-conflicts.ps1 -Path "<conflict file>" -Keep Original  # or Conflict / Both
+.\scripts\syncthing-conflicts.ps1 -List                                  # just list conflicts
+.\scripts\syncthing-conflicts.ps1 -Path "<conflict file>" -Keep Original  # or Conflict / Both
 ```
 
-### Options (both scripts)
+### Options
+
+These work with the EXE and with both scripts:
 
 | Option | What it does |
 | --- | --- |
@@ -64,7 +74,7 @@ Get-ChildItem *.ps1 | Unblock-File
 | `-BackupRoot D:\somewhere` | Move the copies you don't keep to a dated folder there instead of the Recycle Bin. |
 | `-ScanPath D:\some\folder` | Look in one folder instead of your Syncthing folders (handy for trying it out). |
 
-To always use an option, add it to the end of the `powershell …` line in the `.bat` file.
+To always use an option, make a shortcut to `Syncthing Conflicts.exe` and add the option after the path in the shortcut's **Target**, e.g. `"C:\Tools\SyncthingConflicts\Syncthing Conflicts.exe" -ConfigPath "D:\Syncthing\config.xml"`.
 
 ## Try it safely first
 
@@ -74,9 +84,17 @@ Make a test folder with a fake conflict and point the tool at it:
 mkdir C:\conflict-test
 "old" | Set-Content C:\conflict-test\note.txt
 "new" | Set-Content C:\conflict-test\note.sync-conflict-20260101-120000-ABCDEFG.txt
-.\syncthing-conflicts-gui.ps1 -ScanPath C:\conflict-test
+& ".\Syncthing Conflicts.exe" -ScanPath C:\conflict-test
 ```
 
+## Building the EXE yourself
+
+The launcher is built with the C# compiler that comes with Windows, so nothing needs installing:
+
+```powershell
+.\launcher\build.ps1        # writes "Syncthing Conflicts.exe"
+.\launcher\make-icon.ps1    # (optional) redraws launcher\app.ico
+```
 ## Notes
 
 - Receive-encrypted ("untrusted") folders are skipped: they only hold encrypted data.
