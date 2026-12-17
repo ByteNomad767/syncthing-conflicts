@@ -14,7 +14,7 @@ These files pile up quietly. This tool finds them in every folder Syncthing shar
 
 ## Features
 
-- **Finds every conflict** in all the folders listed in your Syncthing config, grouped by folder. A centered "Scanning…" box shows progress while it looks.
+- **Finds every conflict** in all the folders listed in your Syncthing config, grouped by folder, with the size of each conflict copy and the total space they take. A centered "Scanning…" box shows progress while it looks.
 - **Side-by-side comparison** for each conflict:
   - size and modified time, with the newer and bigger copy marked;
   - **which device made each edit**: for the original, the device that last changed it (asked from Syncthing); for the conflict copy, the device whose edit lost (from the file name);
@@ -23,15 +23,12 @@ These files pile up quietly. This tool finds them in every folder Syncthing shar
   - pictures shown as pictures;
   - whether the two copies are byte-for-byte **identical** (files up to 256 MB).
 - **Three choices**:
-  - **Keep original**: the conflict copy is moved out of the way.
-  - **Keep conflict copy**: it replaces the original, and the old original is moved out of the way.
+  - **Keep original**: the conflict copy goes to the Recycle Bin.
+  - **Keep conflict copy**: it replaces the original, and the old original goes to the Recycle Bin.
   - **Keep both**: the conflict copy gets a normal name, e.g. `report (conflict 2026-12-01 0930 from Laptop).docx`.
 - **Several at once**: select many with Ctrl+click or Shift+click (or filter first, e.g. `Tor Browser`) and resolve them together.
-- **Nothing is deleted.** The copy you don't keep is *moved* to a dated backup folder at the root of the same drive, outside your synced folders so it doesn't sync anywhere:
-  ```
-  D:\SyncthingConflictBackup\2026-12-17\<folder label>\<path in folder>
-  ```
-  Every action is logged in `SyncthingConflictBackup\actions.log`. Delete old backup folders yourself once you're happy. (The Recycle Bin isn't used because Windows permanently deletes files that are too big for it.)
+- **Frees the space.** The copy you don't keep goes to the **Recycle Bin**, so you can still restore it until you empty the bin. The status bar shows how much space you've freed. If a file is too big for the Recycle Bin (or its drive has none), Windows asks before deleting it permanently; say No and nothing changes. Every action is logged in `%LOCALAPPDATA%\SyncthingConflicts\actions.log`.
+  Prefer a safety copy instead? Start it with `-BackupRoot D:\somewhere`, and unwanted copies are moved to a dated folder there.
 - **Doesn't touch Syncthing's settings.** It reads your config, and after each change asks Syncthing to rescan just that folder so the change syncs right away.
 
 ## Requirements
@@ -64,7 +61,7 @@ Get-ChildItem *.ps1 | Unblock-File
 | Option | What it does |
 | --- | --- |
 | `-ConfigPath X:\path\config.xml` | Syncthing config in a non-default place (portable installs). |
-| `-BackupRoot D:\somewhere` | Put the copies you don't keep there instead of `<drive>:\SyncthingConflictBackup`. |
+| `-BackupRoot D:\somewhere` | Move the copies you don't keep to a dated folder there instead of the Recycle Bin. |
 | `-ScanPath D:\some\folder` | Look in one folder instead of your Syncthing folders (handy for trying it out). |
 
 To always use an option, add it to the end of the `powershell …` line in the `.bat` file.
@@ -77,7 +74,7 @@ Make a test folder with a fake conflict and point the tool at it:
 mkdir C:\conflict-test
 "old" | Set-Content C:\conflict-test\note.txt
 "new" | Set-Content C:\conflict-test\note.sync-conflict-20260101-120000-ABCDEFG.txt
-.\syncthing-conflicts-gui.ps1 -ScanPath C:\conflict-test -BackupRoot C:\conflict-test-backup
+.\syncthing-conflicts-gui.ps1 -ScanPath C:\conflict-test
 ```
 
 ## Notes

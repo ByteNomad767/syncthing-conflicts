@@ -9,12 +9,13 @@
   highlighted; pictures are shown as pictures.
 
   Uses the same scan/resolve code as syncthing-conflicts.ps1, so the same
-  rules apply: nothing is deleted. The copy you don't keep is moved to
-  <drive>:\SyncthingConflictBackup\<date>\... and logged in actions.log there.
+  rules apply: the copy you don't keep goes to the Recycle Bin (Windows asks
+  first if a file is too big for it), and every action is logged in
+  %LOCALAPPDATA%\SyncthingConflicts\actions.log.
 
   Start it with "Syncthing Conflicts.bat".
     -ScanPath D:\x    look in D:\x instead of the Syncthing folders (testing)
-    -BackupRoot D:\y  put the backups there instead
+    -BackupRoot D:\y  move unwanted copies to a dated folder there, not the Recycle Bin
     -ConfigPath X:\path\config.xml   Syncthing config in a non-default place
 #>
 param(
@@ -60,6 +61,7 @@ $RunnableExt = @(".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", 
 
 $script:All = @()
 $script:Selected = @()
+$script:FreedTotal = 0
 
 # ================================================================ layout
 
@@ -84,7 +86,7 @@ $txtFilter = New-Object System.Windows.Forms.TextBox -Property @{ Width = 300 }
 $btnRescan = New-Object System.Windows.Forms.Button -Property @{ Text = "Rescan"; AutoSize = $true }
 $lblCount  = New-Object System.Windows.Forms.Label -Property @{ AutoSize = $true; Font = $BoldFont; Margin = (New-Object System.Windows.Forms.Padding(14, 6, 0, 0)) }
 $lblHelp   = New-Object System.Windows.Forms.Label -Property @{ AutoSize = $true; ForeColor = [System.Drawing.Color]::DimGray; Margin = (New-Object System.Windows.Forms.Padding(14, 6, 0, 0))
-    Text = "Ctrl+click or Shift+click to pick several. Nothing is deleted: the copy you don't keep goes to <drive>:\SyncthingConflictBackup\$Today" }
+    Text = $(if ($BackupRoot) { "Ctrl+click or Shift+click to pick several. The copy you don't keep is moved to $BackupRoot\$Today" } else { "Ctrl+click or Shift+click to pick several. The copy you don't keep goes to the Recycle Bin." }) }
 $top.Controls.AddRange(@($lblFilter, $txtFilter, $btnRescan, $lblCount, $lblHelp))
 
 # --- status bar
@@ -100,7 +102,8 @@ $lv.Dock = "Fill"; $lv.View = "Details"; $lv.FullRowSelect = $true; $lv.HideSele
 $lv.MultiSelect = $true; $lv.ShowGroups = $true
 [void]$lv.Columns.Add("File", 330)
 [void]$lv.Columns.Add("Conflict at", 115)
-[void]$lv.Columns.Add("Losing edit by", 170)
+[void]$lv.Columns.Add("Losing edit by", 150)
+[void]$lv.Columns.Add("Size", 75)
 $split.Panel1.Controls.Add($lv)
 
 # --- right: both copies side by side
@@ -154,7 +157,7 @@ $spacer = New-Object System.Windows.Forms.Label -Property @{ Width = 30 }; $butt
 $btnOpenOrig = New-Button "Open original"
 $btnOpenConf = New-Button "Open conflict copy"
 $btnExplorer = New-Button "Show in Explorer"
-$btnBackups  = New-Button "Open backup folder"
+$btnBackups  = New-Button $(if ($BackupRoot) { "Open backup folder" } else { "Open Recycle Bin" })
 $tbl.Controls.Add($buttons, 0, 5); $tbl.SetColumnSpan($buttons, 2)
 
 # --- "Scanning..." box shown in the middle of the window while looking for conflicts
@@ -246,7 +249,7 @@ function Set-Buttons {
     foreach ($b in @($btnKeepOrig, $btnKeepConf, $btnKeepBoth)) { $b.Enabled = $n -gt 0 }
     $one = $n -eq 1
     $c = if ($one) { $script:Selected[0] } else { $null }
-    $btnExplorer.Enabled = $one; $btnBackups.Enabled = $n -gt 0
+    $btnExplorer.Enabled = $one
     $btnOpenOrig.Enabled = $one -and ($RunnableExt -notcontains $c.Ext.ToLower()) -and (Test-Path -LiteralPath $c.OriginalPath)
     $btnOpenConf.Enabled = $one -and ($RunnableExt -notcontains $c.Ext.ToLower())
 }
@@ -364,13 +367,15 @@ function Show-ConflictList([int]$selectIndex = -1) {
         $it = New-Object System.Windows.Forms.ListViewItem($c.Relative)
         [void]$it.SubItems.Add($c.ConflictTime.ToString("yyyy-MM-dd HH:mm"))
         [void]$it.SubItems.Add(($c.Device -replace ' \[.*$', ''))
+        [void]$it.SubItems.Add((Format-Size $c.Size))
         $it.Group = $g; $it.Tag = $c; $it.ToolTipText = $c.ConflictPath
         [void]$lv.Items.Add($it)
     }
     $lv.EndUpdate()
     $lv.ShowItemToolTips = $true
 
-    $lblCount.Text = if ($f) { "$($shown.Count) of $($script:All.Count) conflicts" } else { "$($script:All.Count) conflicts" }
+    $bytes = ($shown | Measure-Object -Property Size -Sum).Sum; if (-not $bytes) { $bytes = 0 }
+    $lblCount.Text = $(if ($f) { "$($shown.Count) of $($script:All.Count) conflicts" } else { "$($script:All.Count) conflicts" }) + "  ($(Format-Size $bytes) in conflict copies)"
     if ($selectIndex -ge 0 -and $lv.Items.Count -gt 0) {
         $i = [Math]::Min($selectIndex, $lv.Items.Count - 1)
         $lv.Items[$i].Selected = $true; $lv.Items[$i].EnsureVisible(); $lv.Focus() | Out-Null
@@ -421,24 +426,31 @@ function Invoke-Keep([string]$choice) {
     $words = @{ Original = "keep the ORIGINAL"; Conflict = "keep the CONFLICT COPY"; Both = "keep BOTH copies" }[$choice]
 
     if ($sel.Count -gt 1) {
-        $answer = [System.Windows.Forms.MessageBox]::Show("$($sel.Count) conflicts: $words for every one?`n`nCopies you don't keep are moved to <drive>:\SyncthingConflictBackup\$Today.", "Syncthing conflicts", "YesNo", "Question")
+        $answer = [System.Windows.Forms.MessageBox]::Show("$($sel.Count) conflicts: $words for every one?`n`n$(if ($BackupRoot) { "Copies you don't keep are moved to $BackupRoot\$Today." } else { "Copies you don't keep go to the Recycle Bin." })", "Syncthing conflicts", "YesNo", "Question")
         if ($answer -ne "Yes") { return }
     } elseif ($choice -eq "Original" -and -not (Test-Path -LiteralPath $sel[0].OriginalPath)) {
-        $answer = [System.Windows.Forms.MessageBox]::Show("The original is missing, so keeping it means this file will no longer be in the folder (the conflict copy goes to the backup folder).`n`nContinue?", "Syncthing conflicts", "YesNo", "Warning")
+        $answer = [System.Windows.Forms.MessageBox]::Show("The original is missing, so keeping it means this file will no longer be in the folder (the conflict copy goes to the Recycle Bin).`n`nContinue?", "Syncthing conflicts", "YesNo", "Warning")
         if ($answer -ne "Yes") { return }
     }
 
     $index = if ($lv.SelectedIndices.Count) { $lv.SelectedIndices[0] } else { 0 }
     $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
     Clear-Details   # let go of any previewed picture before moving files
-    $ok = 0; $errors = @()
+    $ok = 0; $errors = @(); $freed = 0
     foreach ($c in $sel) {
-        try { Resolve-Conflict $c $choice *> $null; $ok++ }
+        # Space this frees: the copy that goes away.
+        $gone = 0
+        if ($choice -eq "Original") { $gone = $c.Size }
+        elseif ($choice -eq "Conflict" -and (Test-Path -LiteralPath $c.OriginalPath)) { $gone = (Get-Item -LiteralPath $c.OriginalPath -Force).Length }
+        try { Resolve-Conflict $c $choice *> $null; $ok++; $freed += $gone }
         catch { $errors += "$($c.ConflictPath)`n    $($_.Exception.Message)" }
     }
     $form.Cursor = [System.Windows.Forms.Cursors]::Default
-    $where = if ($choice -eq "Both") { "Conflict copies were renamed to normal names." } else { "The other copies are in " + (Join-Path (Get-BackupRoot $sel[0].ConflictPath) $Today) + "." }
-    $status.Text = "Done: $words for $ok file(s). $where"
+    $script:FreedTotal += $freed
+    $where = if ($choice -eq "Both") { "Conflict copies were renamed to normal names." }
+             elseif ($BackupRoot) { "The other copies were moved to $BackupRoot\$Today." }
+             else { "The other copies are in the Recycle Bin. Empty it to get the space back." }
+    $status.Text = "Done: $words for $ok file(s), $(Format-Size $freed). $where   (This session: $(Format-Size $script:FreedTotal))"
     if ($errors) { Show-Message ("Some files could not be changed:`n`n" + ($errors -join "`n`n")) }
     Show-ConflictList $index
 }
@@ -451,16 +463,22 @@ $btnOpenConf.add_Click({ try { Invoke-Item -LiteralPath $script:Selected[0].Conf
 $btnExplorer.add_Click({ Start-Process explorer.exe -ArgumentList "/select,`"$($script:Selected[0].ConflictPath)`"" })
 $btnBackups.add_Click({
     try {
-        $root = Get-BackupRoot $script:Selected[0].ConflictPath
-        $dir = Join-Path $root $Today
-        if (Test-Path -LiteralPath $dir) { Invoke-Item -LiteralPath $dir }
-        elseif (Test-Path -LiteralPath $root) { Invoke-Item -LiteralPath $root }
-        else { Show-Message "No backups yet. They will appear in $root" "Information" }
+        if ($BackupRoot) {
+            if (Test-Path -LiteralPath $BackupRoot) { Invoke-Item -LiteralPath $BackupRoot } else { Show-Message "Nothing moved there yet: $BackupRoot" "Information" }
+        } else { Start-Process explorer.exe -ArgumentList "shell:RecycleBinFolder" }
     } catch { Show-Message $_.Exception.Message }
 })
 $btnRescan.add_Click({ Start-Scan })
 $txtFilter.add_TextChanged({ Show-ConflictList })
 $lv.add_SelectedIndexChanged({ Show-Selection })
-$form.add_Shown({ $split.SplitterDistance = 640; Set-Buttons; Start-Scan })
+# Put the divider at 640px once the window is big enough (it isn't while minimized).
+$script:SplitSet = $false
+function Set-Splitter {
+    if ($script:SplitSet -or $form.WindowState -eq "Minimized") { return }
+    $want = [Math]::Min(640, $split.Width - $split.Panel2MinSize - $split.SplitterWidth)
+    if ($want -gt $split.Panel1MinSize) { $split.SplitterDistance = $want; $script:SplitSet = $true }
+}
+$form.add_Resize({ Set-Splitter })
+$form.add_Shown({ Set-Splitter; Set-Buttons; Start-Scan })
 
 [void]$form.ShowDialog()

@@ -7,18 +7,18 @@
   This script lists those, shows both copies side by side (size, modified
   time, the device that made the conflict copy, whether the contents are the
   same) and lets you pick:
-      [O] keep the Original    - the conflict copy is moved to the backup
-      [C] keep the Conflict    - the original is moved to the backup and the
+      [O] keep the Original    - the conflict copy goes to the Recycle Bin
+      [C] keep the Conflict    - the original goes to the Recycle Bin and the
                                  conflict copy takes the original's name
       [B] keep Both            - the conflict copy is renamed to a normal name,
                                  e.g. "report (conflict 2026-12-01 0930 from Laptop).docx"
 
-  Nothing is deleted. The copy you don't keep is MOVED to a dated backup
-  folder at the root of the same drive, outside every synced folder, so it
-  is not synced to other devices:
-      D:\SyncthingConflictBackup\2026-12-17\<folder label>\<path in folder>
-  Every action is written to SyncthingConflictBackup\actions.log on that drive.
-  Delete old backup folders yourself once you're happy.
+  The copy you don't keep goes to the Recycle Bin, so you get the space back
+  when you empty it (and can restore from it until then). If a file is too big
+  for the Recycle Bin, Windows asks before deleting it permanently; say No
+  and nothing changes. Every action is logged in
+      %LOCALAPPDATA%\SyncthingConflicts\actions.log
+  With -BackupRoot the copies are moved to a dated folder there instead.
 
   Syncthing itself is not restarted or reconfigured. After a change the script
   only asks Syncthing to rescan that one file so the change syncs right away.
@@ -32,7 +32,8 @@
                                               resolve one conflict file X
     .\syncthing-conflicts.ps1 -ScanPath D:\x  look in D:\x instead of the
                                               Syncthing folders (for testing)
-    -BackupRoot D:\somewhere                  use one backup root for every drive
+    -BackupRoot D:\somewhere                  move unwanted copies to a dated folder
+                                              there instead of the Recycle Bin
     -ConfigPath X:\path\config.xml            Syncthing config somewhere other than
                                               %LOCALAPPDATA%\Syncthing\config.xml
 #>
@@ -51,6 +52,8 @@ $ErrorActionPreference = "Stop"
 $ConflictPattern = '^(?<base>.*)\.sync-conflict-(?<date>\d{8})-(?<time>\d{6})-(?<dev>[A-Z0-9]{7})(?<ext>.*)$'
 $HashLimit = 256MB    # only compare contents of files up to this size
 $Today = Get-Date -Format "yyyy-MM-dd"
+$LogFile = if ($BackupRoot) { Join-Path $BackupRoot "actions.log" } else { Join-Path $env:LOCALAPPDATA "SyncthingConflicts\actions.log" }
+Add-Type -AssemblyName Microsoft.VisualBasic
 
 # ---------------------------------------------------------------- Syncthing info
 
@@ -179,6 +182,7 @@ function New-ConflictInfo([string]$conflictPath, $root) {
         ConflictTime = $when
         Base         = $m.base
         Ext          = $m.ext
+        Size         = $item.Length
     }
 }
 
@@ -227,36 +231,38 @@ function Show-Conflict($c) {
 
 # ---------------------------------------------------------------- resolving
 
-function Get-BackupRoot([string]$file) {
-    if ($BackupRoot) { return $BackupRoot }
-    $drive = [IO.Path]::GetPathRoot($file)
-    $root = Join-Path $drive "SyncthingConflictBackup"
-    foreach ($f in $Folders) {
-        if (($root + "\").StartsWith($f.Path + "\", [StringComparison]::OrdinalIgnoreCase)) {
-            throw "The backup folder $root would be inside the synced folder $($f.Path). Run again with -BackupRoot <somewhere else>."
+# Gets rid of the copy you didn't keep: Recycle Bin, or with -BackupRoot a dated folder there.
+# Returns a short description of where it went.
+function Remove-LosingCopy([string]$file, $c) {
+    if ($BackupRoot) {
+        $rel = $file.Substring($c.Folder.Path.Length).TrimStart('\')
+        $dest = Join-Path (Join-Path (Join-Path $BackupRoot $Today) $c.Folder.Label) $rel
+        if (Test-Path -LiteralPath $dest) {
+            $dest = Join-Path ([IO.Path]::GetDirectoryName($dest)) ("{0}.{1}{2}" -f [IO.Path]::GetFileNameWithoutExtension($dest), (Get-Date -Format "HHmmss"), [IO.Path]::GetExtension($dest))
         }
+        New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($dest)) | Out-Null
+        Move-Item -LiteralPath $file -Destination $dest
+        Write-Log "moved to backup: $file -> $dest"
+        return "moved to $dest"
     }
-    $root
-}
-
-function Move-ToBackup([string]$file, $c) {
-    $root = Get-BackupRoot $file
-    $rel = $file.Substring($c.Folder.Path.Length).TrimStart('\')
-    $dest = Join-Path (Join-Path (Join-Path $root $Today) $c.Folder.Label) $rel
-    if (Test-Path -LiteralPath $dest) {
-        $dest = Join-Path ([IO.Path]::GetDirectoryName($dest)) ("{0}.{1}{2}" -f [IO.Path]::GetFileNameWithoutExtension($dest), (Get-Date -Format "HHmmss"), [IO.Path]::GetExtension($dest))
+    $size = Format-Size (Get-Item -LiteralPath $file -Force).Length
+    try {
+        # AllDialogs: if the file is too big for the Recycle Bin (or the drive has none),
+        # Windows itself asks before deleting it permanently. Cancelling there throws and nothing changes.
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($file, [Microsoft.VisualBasic.FileIO.UIOption]::AllDialogs,
+            [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin, [Microsoft.VisualBasic.FileIO.UICancelOption]::ThrowException)
+    } catch [System.OperationCanceledException] {
+        throw "Cancelled - nothing was changed for $file"
     }
-    New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($dest)) | Out-Null
-    Move-Item -LiteralPath $file -Destination $dest
-    Write-Log $root "moved to backup: $file -> $dest"
-    $dest
+    if (Test-Path -LiteralPath $file) { throw "Windows didn't remove $file" }
+    Write-Log "recycled ($size): $file"
+    "sent to the Recycle Bin"
 }
 
-function Write-Log([string]$root, [string]$text) {
-    New-Item -ItemType Directory -Force -Path $root | Out-Null
-    Add-Content -LiteralPath (Join-Path $root "actions.log") -Value ("{0}  {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $text) -Encoding UTF8
+function Write-Log([string]$text) {
+    New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($LogFile)) | Out-Null
+    Add-Content -LiteralPath $LogFile -Value ("{0}  {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $text) -Encoding UTF8
 }
-
 function Request-Rescan($c) {
     if (-not $Api -or -not $c.Folder.Id) { return }
     $sub = [IO.Path]::GetDirectoryName($c.Relative)
@@ -268,16 +274,16 @@ function Request-Rescan($c) {
 function Resolve-Conflict($c, [string]$choice) {
     switch ($choice) {
         "Original" {
-            $dest = Move-ToBackup $c.ConflictPath $c
-            Write-Host "Kept the original. Conflict copy moved to:`n  $dest" -ForegroundColor Green
+            $where = Remove-LosingCopy $c.ConflictPath $c
+            Write-Host "Kept the original. Conflict copy $where" -ForegroundColor Green
         }
         "Conflict" {
             if (Test-Path -LiteralPath $c.OriginalPath) {
-                $dest = Move-ToBackup $c.OriginalPath $c
-                Write-Host "Old original moved to:`n  $dest" -ForegroundColor Green
+                $where = Remove-LosingCopy $c.OriginalPath $c
+                Write-Host "Old original $where" -ForegroundColor Green
             }
             Move-Item -LiteralPath $c.ConflictPath -Destination $c.OriginalPath
-            Write-Log (Get-BackupRoot $c.OriginalPath) "kept conflict copy: $($c.ConflictPath) -> $($c.OriginalPath)"
+            Write-Log "kept conflict copy: $($c.ConflictPath) -> $($c.OriginalPath)"
             Write-Host "The conflict copy is now $($c.OriginalPath)" -ForegroundColor Green
         }
         "Both" {
@@ -289,7 +295,7 @@ function Resolve-Conflict($c, [string]$choice) {
             $n = 2
             while (Test-Path -LiteralPath $new) { $new = Join-Path $dir ("{0} ({1} {2}){3}" -f $c.Base, $label, $n, $c.Ext); $n++ }
             Move-Item -LiteralPath $c.ConflictPath -Destination $new
-            Write-Log (Get-BackupRoot $new) "kept both: $($c.ConflictPath) -> $new"
+            Write-Log "kept both: $($c.ConflictPath) -> $new"
             Write-Host "Kept both. The conflict copy is now:`n  $new" -ForegroundColor Green
         }
     }
